@@ -202,24 +202,40 @@ except Exception as _export_err:
 # ── Plugin router discovery ────────────────────────────────
 
 
-def _load_router_plugins() -> None:
-    """Discover and register custom FastAPI routers.
+def _load_router_plugins(target: FastAPI | None = None) -> None:
+    """Discover and register custom FastAPI routers and router factories.
 
-    Consumer packages declare custom routers in their ``pyproject.toml``::
+    Consumer packages declare either an ``APIRouter`` or a factory in their
+    ``pyproject.toml``::
 
         [project.entry-points."orchid_api.routers"]
         my_admin = "my_package.api.admin:router"
+        coding = "orchid_coding.api:build_router"
 
-    Each entry must resolve to a ``fastapi.APIRouter``.  Individual
-    failures log a warning but never block startup — see
-    :func:`orchid_ai.plugins.iter_entry_point_plugins`.
+    A callable entry point receives ``(config, get_auth)``: the loaded agents
+    config (or ``app_ctx`` fallback) and the API's authentication dependency.
+    Individual load/factory failures log a warning but never block startup —
+    see :func:`orchid_ai.plugins.iter_entry_point_plugins`.  This module never
+    imports the coding package; discovery is the only coupling point.
     """
     from fastapi import APIRouter
     from orchid_ai.plugins import iter_entry_point_plugins
 
-    for name, router in iter_entry_point_plugins("orchid_api.routers", logger=logger):
+    from .auth import get_auth_context
+
+    destination = target or app
+    config = getattr(app_ctx, "coding_config", None) or app_ctx.agents_config or app_ctx
+    for name, plugin in iter_entry_point_plugins("orchid_api.routers", logger=logger):
+        router = plugin
+        if callable(plugin) and not isinstance(plugin, APIRouter):
+            try:
+                router = plugin(config, get_auth_context)
+            # One broken plugin must not stop the API from starting.
+            except Exception as exc:
+                logger.warning("[API] Router plugin '%s' factory failed — skipping: %s", name, exc)
+                continue
         if isinstance(router, APIRouter):
-            app.include_router(router)
+            destination.include_router(router)
             logger.info("[API] Loaded router plugin: %s", name)
         else:
             logger.warning("[API] Plugin '%s' is not an APIRouter — skipping", name)
