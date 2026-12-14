@@ -19,8 +19,10 @@ import logging
 import os
 import re
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from orchid_ai.observability import configure_perf_logger
 
@@ -222,14 +224,22 @@ def _load_router_plugins(target: FastAPI | None = None) -> None:
     from orchid_ai.plugins import iter_entry_point_plugins
 
     from .auth import get_auth_context
+    from .settings import get_settings
+
+    async def coding_auth(request: Request):
+        return await get_auth_context(
+            authorization=request.headers.get("authorization", ""),
+            x_auth_domain=request.headers.get("x-auth-domain"),
+            settings=get_settings(),
+        )
 
     destination = target or app
-    config = getattr(app_ctx, "coding_config", None) or app_ctx.agents_config or app_ctx
+    config = _coding_plugin_config()
     for name, plugin in iter_entry_point_plugins("orchid_api.routers", logger=logger):
         router = plugin
         if callable(plugin) and not isinstance(plugin, APIRouter):
             try:
-                router = plugin(config, get_auth_context)
+                router = plugin(config, coding_auth)
             # One broken plugin must not stop the API from starting.
             except Exception as exc:
                 logger.warning("[API] Router plugin '%s' factory failed — skipping: %s", name, exc)
@@ -239,6 +249,21 @@ def _load_router_plugins(target: FastAPI | None = None) -> None:
             logger.info("[API] Loaded router plugin: %s", name)
         else:
             logger.warning("[API] Plugin '%s' is not an APIRouter — skipping", name)
+
+
+def _coding_plugin_config() -> Any:
+    """Pass a usable coding config/facade without importing orchid_coding."""
+
+    facade = getattr(app_ctx, "coding_facade", None) or getattr(app_ctx, "coding_agent", None)
+    if facade is not None:
+        return SimpleNamespace(facade=facade)
+    configured = getattr(app_ctx, "coding_config", None)
+    if configured is not None:
+        return configured
+    path = os.environ.get("ORCHID_CODING_CONFIG") or os.environ.get("ORCHID_CONFIG")
+    if path:
+        return SimpleNamespace(coding=path)
+    return app_ctx
 
 
 _load_router_plugins()

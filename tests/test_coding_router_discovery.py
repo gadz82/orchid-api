@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 from orchid_ai.core.state import OrchidAuthContext
 
 from orchid_api import main
-from orchid_api.auth import get_auth_context
 from orchid_api.context import app_ctx
 
 
@@ -41,7 +40,9 @@ def test_a_router_factory_is_called_with_config_and_auth(monkeypatch) -> None:
     finally:
         del app_ctx.coding_config
 
-    assert seen == [(sentinel, get_auth_context)]
+    assert seen[0][0] is sentinel
+    assert callable(seen[0][1])
+    assert seen[0][1].__name__ == "coding_auth"
     assert TestClient(target).get("/ping").json() == {"ok": True}
 
 
@@ -89,6 +90,22 @@ def test_the_real_entry_point_discovery_without_coding_does_not_import_it() -> N
 
 
 def test_the_api_auth_context_is_an_orchid_auth_context() -> None:
-    # The factory receives the real dependency, not a token or a cloned context.
-    assert get_auth_context.__name__ == "get_auth_context"
+    # The factory receives a Request-shaped auth adapter, not a token or clone.
     assert OrchidAuthContext.__name__ == "OrchidAuthContext"
+
+
+def test_a_configured_coding_path_is_passed_to_the_factory(monkeypatch, tmp_path) -> None:
+    seen: list[Any] = []
+
+    def factory(config: Any, _get_auth: Any) -> APIRouter:
+        seen.append(config)
+        return APIRouter()
+
+    config_path = tmp_path / "coding.yaml"
+    config_path.write_text("coding: {}\n", encoding="utf-8")
+    monkeypatch.setenv("ORCHID_CODING_CONFIG", str(config_path))
+    _patch_plugins(monkeypatch, [("coding", factory)])
+
+    main._load_router_plugins(FastAPI())
+
+    assert seen[0].coding == str(config_path)
