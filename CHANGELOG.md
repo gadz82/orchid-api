@@ -2,6 +2,32 @@
 
 <!-- version list -->
 
+## v1.11.0 (2026-12-15)
+
+### Bug Fixes
+
+- **api**: Pass a request-shaped auth adapter and plugin config
+  ([`27ebb63`](https://github.com/gadz82/orchid-api/commit/27ebb630b4c07eea714cb193672b071f3cd28534))
+
+### Build System
+
+- **deps**: Require orchid-ai>=1.15.0
+  ([`792da9d`](https://github.com/gadz82/orchid-api/commit/792da9d94b55c49267e1dd9aea40913357657ebc))
+
+### Documentation
+
+- Document the pipeline HTTP API
+  ([`46112e6`](https://github.com/gadz82/orchid-api/commit/46112e6535de37564547bf81a7104ff17461010f))
+
+- **context**: Record orchid-coding v1 loading, MCP router and facade guidance
+  ([`fd7b409`](https://github.com/gadz82/orchid-api/commit/fd7b4090dea7bad5b8b64625aa0fea0859629a6a))
+
+### Features
+
+- **api**: Discover optional router factories
+  ([`a3dfaae`](https://github.com/gadz82/orchid-api/commit/a3dfaaefbb9b81e58b72caccf753cceff7b43842))
+
+
 ## v1.10.0 (2026-11-20)
 
 ### Chores
