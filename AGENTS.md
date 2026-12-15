@@ -65,7 +65,14 @@ orchid-api/
 
 8. **The pipeline router is a thin adapter over the facade.** `routers/pipelines.py` calls `Orchid.run_pipeline` / `stream_pipeline`; it never builds a pipeline graph, imports `pipeline/` internals or writes a chat row. It owns HTTP concerns only: auth, role checks, input-shape validation, stable error codes, rate limits, pagination and the graph-cap mapping. A sync run returns `200` with a failed `status` when the pipeline itself failed; invalid input is `422`; an async launch is `202` with a `status_url` under `/jobs/{trigger_id}/runs`.
 
-9. **MCP capability caches are warmed proactively.** `setup_orchid()` calls `Orchid.warm_unauthenticated_capabilities()` after the framework is built so every `auth.mode: none` MCP server's capability cache is populated before the first request. Per-user warming runs once per `(tenant_key, user_id)` — either explicitly via `POST /session/warm` (preferred, called by the frontend after login) or implicitly as a fire-and-forget task scheduled by `get_auth_context` on the first authenticated request. A per-server post-OAuth warm fires from `oauth_callback` once a token is persisted. All three hooks swallow exceptions — warm failures NEVER abort startup or break a request.
+9. **Optional coding router discovery is plugin-based.** `main.py` discovers entry points in
+   `orchid_api.routers` (e.g. `coding = orchid_coding.api:build_router`) and mounts mounted routers
+   with a request-shaped auth adapter (`Authorization`/`x-auth-domain` → `get_auth_context`).
+   Config-path facades dispatch async coding submissions in-process when no host `signal_emitter` is
+   injected; `orchid-api` never imports `orchid_coding`, and `orchid-coding` never imports
+   `orchid_api`.
+
+10. **MCP capability caches are warmed proactively.** `setup_orchid()` calls `Orchid.warm_unauthenticated_capabilities()` after the framework is built so every `auth.mode: none` MCP server's capability cache is populated before the first request. Per-user warming runs once per `(tenant_key, user_id)` — either explicitly via `POST /session/warm` (preferred, called by the frontend after login) or implicitly as a fire-and-forget task scheduled by `get_auth_context` on the first authenticated request. A per-server post-OAuth warm fires from `oauth_callback` once a token is persisted. All three hooks swallow exceptions — warm failures NEVER abort startup or break a request.
 
 ## Configuration (Settings)
 
