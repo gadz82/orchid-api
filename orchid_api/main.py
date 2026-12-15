@@ -19,8 +19,10 @@ import logging
 import os
 import re
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import Any
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from orchid_ai.observability import configure_perf_logger
 
@@ -202,27 +204,66 @@ except Exception as _export_err:
 # ── Plugin router discovery ────────────────────────────────
 
 
-def _load_router_plugins() -> None:
-    """Discover and register custom FastAPI routers.
+def _load_router_plugins(target: FastAPI | None = None) -> None:
+    """Discover and register custom FastAPI routers and router factories.
 
-    Consumer packages declare custom routers in their ``pyproject.toml``::
+    Consumer packages declare either an ``APIRouter`` or a factory in their
+    ``pyproject.toml``::
 
         [project.entry-points."orchid_api.routers"]
         my_admin = "my_package.api.admin:router"
+        coding = "orchid_coding.api:build_router"
 
-    Each entry must resolve to a ``fastapi.APIRouter``.  Individual
-    failures log a warning but never block startup — see
-    :func:`orchid_ai.plugins.iter_entry_point_plugins`.
+    A callable entry point receives ``(config, get_auth)``: the loaded agents
+    config (or ``app_ctx`` fallback) and the API's authentication dependency.
+    Individual load/factory failures log a warning but never block startup —
+    see :func:`orchid_ai.plugins.iter_entry_point_plugins`.  This module never
+    imports the coding package; discovery is the only coupling point.
     """
     from fastapi import APIRouter
     from orchid_ai.plugins import iter_entry_point_plugins
 
-    for name, router in iter_entry_point_plugins("orchid_api.routers", logger=logger):
+    from .auth import get_auth_context
+    from .settings import get_settings
+
+    async def coding_auth(request: Request):
+        return await get_auth_context(
+            authorization=request.headers.get("authorization", ""),
+            x_auth_domain=request.headers.get("x-auth-domain"),
+            settings=get_settings(),
+        )
+
+    destination = target or app
+    config = _coding_plugin_config()
+    for name, plugin in iter_entry_point_plugins("orchid_api.routers", logger=logger):
+        router = plugin
+        if callable(plugin) and not isinstance(plugin, APIRouter):
+            try:
+                router = plugin(config, coding_auth)
+            # One broken plugin must not stop the API from starting.
+            except Exception as exc:
+                logger.warning("[API] Router plugin '%s' factory failed — skipping: %s", name, exc)
+                continue
         if isinstance(router, APIRouter):
-            app.include_router(router)
+            destination.include_router(router)
             logger.info("[API] Loaded router plugin: %s", name)
         else:
             logger.warning("[API] Plugin '%s' is not an APIRouter — skipping", name)
+
+
+def _coding_plugin_config() -> Any:
+    """Pass a usable coding config/facade without importing orchid_coding."""
+
+    facade = getattr(app_ctx, "coding_facade", None) or getattr(app_ctx, "coding_agent", None)
+    if facade is not None:
+        return SimpleNamespace(facade=facade)
+    configured = getattr(app_ctx, "coding_config", None)
+    if configured is not None:
+        return configured
+    path = os.environ.get("ORCHID_CODING_CONFIG") or os.environ.get("ORCHID_CONFIG")
+    if path:
+        return SimpleNamespace(coding=path)
+    return app_ctx
 
 
 _load_router_plugins()
